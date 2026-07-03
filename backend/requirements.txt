@@ -1,0 +1,13 @@
+fastapi==0.111.0
+uvicorn==0.30.1
+pydantic==2.7.4
+websockets==12.0
+pandas==2.2.2
+numpy==1.26.4
+scikit-learn==1.5.0
+xgboost==2.0.3
+imbalanced-learn==0.12.3
+pytest==8.2.2
+# nfstream requires C compiler and is system dependent.
+# In macOS environments, we will dynamically check if it is importable, otherwise we fallback to simulation mode.
+# nfstream>=6.5.3
