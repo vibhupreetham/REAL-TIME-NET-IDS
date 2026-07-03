@@ -1,0 +1,29 @@
+# Python virtual environments & bytecode
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+ENV/
+env/
+
+# IDE files
+.DS_Store
+.vscode/
+.idea/
+
+# Node/React frontend build and dependencies
+node_modules/
+dist/
+build/
+.eslintcache
+
+# Local models/data storage
+data/
+*.joblib
+*.pkl
+*.model
+
+# Docker logs
+*.log
