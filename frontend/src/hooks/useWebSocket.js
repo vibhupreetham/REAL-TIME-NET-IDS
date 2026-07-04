@@ -1,13 +1,27 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 
-/**
- * Custom hook that encapsulates the entire WebSocket lifecycle:
- * - Connection with exponential backoff reconnection
- * - Live alert ingestion
- * - Per-second chart data aggregation
- * - Stats polling from REST API
- */
-export function useWebSocket(wsUrl = 'ws://localhost:8000/ws', apiBase = 'http://localhost:8000') {
+const getDefaults = () => {
+  if (typeof window === 'undefined') {
+    return {
+      apiBase: 'http://localhost:8000',
+      wsUrl: 'ws://localhost:8000/ws'
+    };
+  }
+  const { protocol, hostname, port } = window.location;
+  // If running on Vite dev server (port 5173), fallback to port 8000 for backend
+  const backendPort = port === '5173' ? '8000' : port;
+  const portStr = backendPort ? `:${backendPort}` : '';
+  
+  return {
+    apiBase: `${protocol}//${hostname}${portStr}`,
+    wsUrl: `${protocol === 'https:' ? 'wss:' : 'ws:'}//${hostname}${portStr}/ws`
+  };
+};
+
+export function useWebSocket(
+  wsUrl = getDefaults().wsUrl,
+  apiBase = getDefaults().apiBase
+) {
   const [connected, setConnected] = useState(false);
   const [alerts, setAlerts] = useState([]);
   const [stats, setStats] = useState({

@@ -1,0 +1,30 @@
+version: "3.8"
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend/app/models:/app/backend/app/models
+      - ./data:/app/data
+    environment:
+      - PYTHONPATH=/app
+    # NOTE: For physical interface capture in Linux environments, 
+    # uncomment the lines below to bind directly to host network stack:
+    # network_mode: "host"
+    # cap_add:
+    #   - NET_RAW
+    #   - NET_ADMIN
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    restart: always
