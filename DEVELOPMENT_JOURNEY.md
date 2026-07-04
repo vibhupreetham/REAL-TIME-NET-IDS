@@ -110,6 +110,25 @@ Portscan      157989            0       1       814
 
 ---
 
+### Pivot E: Multi-Platform Ingestion with Scapy Fallback
+* **Initial Plan**: Use NFStream exclusively for real-time flow capture.
+* **The Roadblock**: NFStream has C-dependencies that compile natively only on Linux platforms. It does not run easily on macOS or local development machines without complex container setups, restricting developers to simulated traffic or Linux hosts.
+* **The Pivot**:
+  * We implemented a dual-engine architecture in [capture.py](file:///Users/vibhupreetham/Documents/4TH_IDS/backend/app/capture.py).
+  * If `nfstream` is missing, the capture engine checks for **Scapy**. It dynamically spawns a background thread utilizing Scapy's packet sniffer (`sniff()`) to listen for TCP/UDP traffic, aggregate packet characteristics, compute flow statistics, and push standard features to the prediction pipeline.
+  * If both are missing, it gracefully defaults to mock traffic generation to ensure the application starts without crashing.
+
+---
+
+### Pivot F: API Response Enrichment with Raw Anomaly Scores
+* **Initial Plan**: Return only the final binary or multiclass text label from the pipeline.
+* **The Roadblock**: The web dashboard dashboard requires displaying more detailed security metrics (such as exact anomaly scores) to help security operators manually inspect borderline flows.
+* **The Pivot**:
+  * We updated `predict_flow` in [ml_pipeline.py](file:///Users/vibhupreetham/Documents/4TH_IDS/backend/app/ml_pipeline.py) to return a 3-tuple including the raw anomaly score: `(predicted_label, confidence, raw_anomaly_score)`.
+  * We updated the background worker in [main.py](file:///Users/vibhupreetham/Documents/4TH_IDS/backend/app/main.py) to extract and push this score along with a normalized `prediction` field to the live API streaming responses.
+
+---
+
 ## 3. Current Model Performance (Held-out Test Split)
 
 * **Dataset Scale**: 2,827,876 real network flows.
@@ -135,3 +154,20 @@ Portscan          2            3      9     31747
 ```
 * **True Positives**: successfully identified 3,067/3,068 Brute Force attacks, 75,931/75,950 DoS attacks, and 31,747/31,761 Portscans.
 * **False Alarm Rate**: Only 547 benign flows triggered threat alerts out of 454,797 (false positive rate of **0.12%**).
+
+---
+
+## 4. Phase 3 & 4: Dashboard Polishing & Live Capture
+
+### Premium Glassmorphic Dashboard
+* Upgraded the React frontend with a premium, cyber-security console aesthetic.
+* **Features**: Deep dark mode with subtle radial gradients, glassmorphism panels, jet-black grid backdrops, and dynamic glowing hover sweeps on buttons.
+* **Stability Fixes**: Resolved an infinite WebSocket reconnection loop (caused by React dependency cycles) and a FastAPI threading crash (caused by async event loop time calls in AnyIO sync threads).
+
+### macOS Live Packet Capture Integration
+* **The Problem**: High-performance `nfstream` relies on Linux Netfilter hooks, which do not compile on macOS.
+* **The Solution**: Designed a hybrid architecture in `capture.py`.
+  * Preserved the `nfstream` engine for production Linux deployments.
+  * Engineered a pure-Python fallback sniffer using `scapy` that intercepts raw packets via `libpcap` on macOS.
+  * Aggregates live packets into stateful flows (tracking bytes, packet lengths, and flags) mapping perfectly to our 78-feature ML schema.
+* **Threat Injection Sandbox**: Created a local sandbox script (`scratch/trigger_threats.py`) to safely simulate Portscan, volumetric DoS, and SSH Brute Force attacks directly against the `127.0.0.1` loopback interface for real-time model validation.

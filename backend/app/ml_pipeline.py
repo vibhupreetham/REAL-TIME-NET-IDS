@@ -53,7 +53,7 @@ class HybridMLPipeline:
         """
         # If models are not loaded, default to benign
         if not self.scaler or not self.iforest or not self.classifier:
-            return "BENIGN", 1.0
+            return "BENIGN", 1.0, 0.5
 
         # Construct dataframe with correct feature order
         df = pd.DataFrame([features_dict], columns=FEATURE_NAMES)
@@ -68,7 +68,7 @@ class HybridMLPipeline:
             
             if score >= self.anomaly_threshold:
                 # Flow is statistically benign/normal
-                return "BENIGN", 0.99
+                return "BENIGN", 0.99, float(score)
                 
             # --- STAGE 2: Supervised Classification ---
             # Flow is anomalous, determine classification category
@@ -79,13 +79,13 @@ class HybridMLPipeline:
             
             # If the classifier itself votes BENIGN despite the filter, output BENIGN
             if pred_label == "BENIGN":
-                return "BENIGN", confidence
+                return "BENIGN", confidence, float(score)
                 
-            return pred_label, confidence
+            return pred_label, confidence, float(score)
             
         except Exception as e:
             logger.error(f"Inference pipeline execution error: {e}")
-            return "BENIGN", 0.0
+            return "BENIGN", 0.0, 0.5
 
     def predict_flow_batch(self, df_features: pd.DataFrame) -> np.ndarray:
         """

@@ -32,7 +32,7 @@ app.add_middleware(
 )
 
 # Global instances
-capture_engine = FlowCaptureEngine(simulation_mode=True)
+capture_engine = FlowCaptureEngine(simulation_mode=False)
 ml_pipeline = HybridMLPipeline()
 
 # In-memory alert history ring-buffer (stores last 100 alerts)
@@ -90,7 +90,7 @@ def run_capture_worker(loop: asyncio.AbstractEventLoop):
             meta = flow["meta"]
             
             # Predict
-            label, confidence = ml_pipeline.predict_flow(features)
+            label, confidence, score = ml_pipeline.predict_flow(features)
             
             # Record flow count
             system_stats["flows_processed"] += 1
@@ -108,7 +108,9 @@ def run_capture_worker(loop: asyncio.AbstractEventLoop):
                 "dst_port": meta["dst_port"],
                 "protocol": "TCP" if meta["protocol"] == 6 else "UDP" if meta["protocol"] == 17 else str(meta["protocol"]),
                 "classification": label,
+                "prediction": label,
                 "confidence": confidence,
+                "anomaly_score": score,
                 "is_anomaly": is_anomaly,
                 # Key stats for charts
                 "duration": features.get("Flow Duration", 0.0),
