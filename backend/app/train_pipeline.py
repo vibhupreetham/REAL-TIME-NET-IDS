@@ -102,7 +102,7 @@ def load_and_preprocess_real_data(csv_dir_path: str, max_samples: int = 0):
     logger.info(f"Dataset preprocessed. Class counts: {pd.Series(labels).value_counts().to_dict()}")
     return df_features, labels
 
-def train(data_path: str, max_samples: int = 0):
+def train(data_path: str = "data", max_samples: int = 0):
     """
     Trains the 2-stage hybrid classifier models on real CSV data.
     Implements a strict 80/20 train/test split to prevent data leakage and evaluate performance.

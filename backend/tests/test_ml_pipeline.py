@@ -7,9 +7,8 @@ from backend.app.features import FEATURE_NAMES
 
 @pytest.fixture(scope="module")
 def train_and_teardown():
-    """Fixture to train models and clean them up after testing."""
-    # Run training to create files
-    train()
+    # Run training to create files on a small sample for speed
+    train(data_path="data", max_samples=1000)
     yield
     # Cleanup models directory if needed, or keep for integration.
     # We will keep it so the backend runs immediately, but verify existence.
@@ -34,10 +33,11 @@ def test_hybrid_pipeline_inference(train_and_teardown):
     benign_flow["Total Length of Fwd Packets"] = 1500.0
     benign_flow["Total Length of Bwd Packets"] = 2000.0
     
-    label, confidence = pipeline.predict_flow(benign_flow)
+    label, confidence, score = pipeline.predict_flow(benign_flow)
     # Isolation forest should flag this as inlier/benign
     assert label == "BENIGN"
     assert confidence > 0.0
+    assert score is not None
     
     # 2. Volumetric anomaly (DDoS SYN Flood template)
     ddos_flow = {name: 0.0 for name in FEATURE_NAMES}
@@ -48,6 +48,6 @@ def test_hybrid_pipeline_inference(train_and_teardown):
     ddos_flow["Total Length of Fwd Packets"] = 5000.0 * 64.0
     ddos_flow["Total Length of Bwd Packets"] = 128.0
     
-    label, confidence = pipeline.predict_flow(ddos_flow)
+    label, confidence, score = pipeline.predict_flow(ddos_flow)
     # The anomaly detector should flag this as an outlier, and multiclass classifier categorizes it
     assert label in ["BENIGN", "DoS", "Portscan", "Brute Force"]
