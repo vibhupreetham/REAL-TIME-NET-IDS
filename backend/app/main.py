@@ -3,6 +3,7 @@ import json
 import asyncio
 import logging
 import threading
+import time
 from collections import deque
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
@@ -39,7 +40,7 @@ alert_history = deque(maxlen=100)
 system_stats = {
     "flows_processed": 0,
     "anomalies_detected": 0,
-    "start_time": asyncio.get_event_loop().time() if asyncio.get_event_loop().is_running() else None,
+    "start_time": time.time(),
     "live_mode": not capture_engine.simulation_mode,
     "interface": capture_engine.interface or "Simulation"
 }
@@ -152,7 +153,7 @@ async def broadcast_worker():
 
 @app.on_event("startup")
 async def startup_event():
-    system_stats["start_time"] = asyncio.get_event_loop().time()
+    system_stats["start_time"] = time.time()
     
     # Try loading existing models, otherwise train them first
     if not ml_pipeline.load_models():
@@ -179,7 +180,7 @@ def get_status():
     """Returns system operational telemetry."""
     uptime = 0.0
     if system_stats["start_time"]:
-        uptime = asyncio.get_event_loop().time() - system_stats["start_time"]
+        uptime = time.time() - system_stats["start_time"]
         
     return {
         "status": "online",
