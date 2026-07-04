@@ -1,0 +1,9 @@
+# Exclude heavy folders from Docker build context
+data/
+backend/app/models/
+frontend/node_modules/
+backend/.venv/
+**/__pycache__/
+.git/
+.pytest_cache/
+.DS_Store
