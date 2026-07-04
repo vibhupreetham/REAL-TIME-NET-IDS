@@ -1,6 +1,7 @@
+
 # NetGuard IDS: Real-Time ML Network Intrusion Detection System
 
-NetGuard IDS is a proactive, behavioral-based network intrusion detection system designed to analyze network flow characteristics in real-time, replacing legacy signature-based defenses (like Snort or Suricata) that fail against zero-day exploits and encrypted payloads. By focusing on network flow metadata (temporal patterns, volume statistics) rather than individual packet payloads, it significantly reduces computational overhead and scales seamlessly on encrypted traffic.
+NetGuard IDS is a proactive, behavioral-based network intrusion detection system designed to analyze network flow characteristics in real-time. By focusing on network flow metadata (temporal patterns, volume statistics) rather than individual packet payloads, it bypasses the computational overhead of legacy deep-packet inspection (DPI) systems and scales seamlessly on encrypted TLS traffic.
 
 ---
 
@@ -8,7 +9,7 @@ NetGuard IDS is a proactive, behavioral-based network intrusion detection system
 
 ```mermaid
 graph TD
-    A[Physical Network Interface] -->|Raw Packets| B(NFStream / Kernel Aggregator)
+    A[Physical Network Interface] -->|Raw Packets| B(NFStream / Scapy Aggregator)
     B -->|5-Tuple Flow Slices| C(Asynchronous Ingestion Worker)
     C -->|Flow Features| D[Hybrid Machine Learning Pipeline]
     
@@ -23,81 +24,150 @@ graph TD
     I -->|WebSocket Persistent Push| J[React Live Telemetry Dashboard]
 ```
 
-### 1.1 Project Overview & Objective
-* **Goal**: Build an intelligent behavioral detection framework to identify malicious activity in high-throughput streams.
-* **Core Concept**: Analyze bidirectional network flows (Source/Dest IP, Source/Dest Port, Protocol, TCP flags, packet sizes, inter-arrival times) rather than deep packet payload inspection. This provides security validation even for TLS-encrypted traffic and minimizes CPU utilization.
-
-### 1.2 Data Ingestion & Flow Extraction
-* **The Challenge**: Standard Python packet capture tools (e.g., Scapy, PyShark) are built for offline PCAP files. In real-time production, they crash or drop packets under high throughput due to Python's Global Interpreter Lock (GIL). Dropping packets degrades the statistical integrity of flow metrics (e.g., standard deviation of packet intervals), leading to classification errors.
-* **The Solution**:
-  * **NFStream**: We utilize a native C-based flow computation engine that shifts packet aggregation and metering down to the kernel level (bypassing the Python GIL).
-  * **Flow Metering**: Packets are metered into bidirectional 5-tuple flows (Source IP, Destination IP, Source Port, Destination Port, Protocol).
-  * **State Management**: Flows are forcefully sliced and exported to the ML pipeline based on:
-    * **Idle Timeout** (120s of inactivity)
-    * **Active Timeout** (prevents long-lived tunnels, like VPNs or C2 beacons, from evading detection indefinitely)
-    * **Termination Flags** (TCP FIN/RST flags immediately close and export the flow state).
-
-### 1.3 Feature Engineering & Preprocessing
-* **Dataset**: Trained on the benchmark **CIC-IDS2017** dataset, containing diverse attack vectors (DDoS, Brute Force, Web Attacks, Infiltration) and 80+ network flow features.
-* **Robust Normalization**: Network traffic features are heavily skewed (e.g., a volumetric DDoS flood will have packet counts in the millions, while benign traffic has single digits). Min-max or standard scaling would compress normal traffic into micro-ranges, rendering normal behavior indistinguishable. We use **Robust Scaling** (Median and Interquartile Range) to remain resilient to extreme outliers.
-* **Handling Class Imbalance**: Real-world network data is extremely skewed (>90% benign). Models trained on raw distributions exhibit high accuracy but fail to identify actual threats. We utilize **SMOTE** (Synthetic Minority Oversampling Technique) to generate synthetic attack samples, establishing robust decision boundaries for minority classes during training.
-
-### 1.4 Hybrid Machine Learning Pipeline
-* **Stage 1: Unsupervised Anomaly Detection (The Filter)**
-  * **Algorithm**: Isolation Forest (Logarithmic time complexity, explicitly partitions data anomalies using random decision trees).
-  * **Why not One-Class SVM?** One-Class SVM computes distance to a hyperplane in high-dimensional space, scaling quadratically with the number of samples ($O(N^2)$ or $O(N^3)$). This creates severe CPU bottlenecks and unacceptable latency. Isolation Forest is highly parallelizable and performs in $O(N \log N)$ or better for inference.
-* **Stage 2: Supervised Multi-Class Classification (The Identifier)**
-  * **Algorithm**: XGBoost / Random Forest.
-  * **Purpose**: Categorizes the exact nature of the attack (e.g., Portscan, DDoS, Botnet). XGBoost sequentially constructs trees using gradient boosting to minimize residual errors, assigning higher weights to previously misclassified samples.
-* **Evaluation Metric**: Precision, Recall, and F1-Score are prioritized. High Recall ensures critical security threats are never missed; high Precision prevents alert fatigue for operations center (SOC) analysts.
-
-### 1.5 Asynchronous Backend (FastAPI)
-* **The Architectural Bottleneck**: Network I/O is non-blocking, but executing `predict()` on XGBoost models is a CPU-bound, strictly synchronous operation. If run directly inside FastAPI's main ASGI thread, it halts the event loop, causing dropped WebSocket frames and timing out HTTP requests.
-* **The Decoupled Solution**:
-  * **Worker Thread/Process**: Packet capture and ML inference execute on an isolated daemon process/thread.
-  * **Message Passing**: Classification alerts are pushed to a thread-safe `asyncio.Queue`.
-  * **Non-blocking Dispatch**: The main FastAPI event loop continuously polls this queue asynchronously, instantly dispatching results via WebSockets.
-
-### 1.6 Real-Time Telemetry & React Frontend
-* **Protocol**: Persistent, bidirectional WebSockets to minimize connection handshake overhead.
-* **Backpressure Mitigation**: During a massive volumetric attack, the backend will produce thousands of alerts per second. Pushing all raw updates will lock the browser DOM and crash the tab. We implement a **coalescing/bounded queue**:
-  * The frontend client has a bounded UI update queue.
-  * If the incoming alert rate exceeds a set threshold, the backend throttles individual alert lines and transmits aggregated telemetry summaries (e.g., DoS attack active: 5,000 alerts/sec, affected hosts: X, Y) to protect DOM performance.
-
-### 1.7 Containerization & Deployment Security
-* **Overcoming Docker Isolation**: By default, Docker containers run in a bridged network namespace and cannot inspect raw packets passing through the host interface. We bypass this by utilizing `network_mode: host` to bind the container's network stack directly to the host.
-* **Zero-Trust Capability Management**: To avoid the security vulnerability of `--privileged` containers, we drop all capabilities (`cap_drop: ALL`) and inject only the precise privileges needed for socket capture: `cap_add: [NET_RAW, NET_ADMIN]`.
-* **Production Serving**: Placed behind Gunicorn overseeing a pool of Uvicorn workers for process management and automatic worker restarts on memory faults. Backed by Nginx for SSL termination and WebSocket protocol upgrades. The Gunicorn timeout is configured to `0` to prevent WebSocket connections from being closed.
+### 1.1 Core Objectives
+* **Behavioral Analysis**: Rather than looking for specific signature matches, NetGuard detects variations in connection behavior (Source/Dest IP, Port, Protocol, TCP flags, packet counts, bytes per second, inter-arrival times).
+* **Multi-Platform Support**: Preserves native kernel-level **NFStream** capture on production Linux environments while falling back to a **Scapy** live packet sniffer on macOS and local development workstations.
+* **Low Latency & High Scale**: Leverages low-level C-vectorized batch inference through scikit-learn and XGBoost to complete predictions in microseconds.
 
 ---
 
-## 2. Software Requirements Specification (SRS)
+## 2. Getting Started & Installation
 
-### 2.1 Functional Requirements
-1. **Continuous Packet Ingestion**: Capture high-volume traffic on designated host interfaces without packet loss.
-2. **Real-time Flow Extraction**: Dynamically aggregate packet headers into 5-tuple bidirectional flow representations using NFStream (or simulated replayer).
-3. **Imbalance Mitigation**: Apply SMOTE to training sets to balance minority class representations (attacks) and prevent classifier bias.
-4. **Two-Stage ML Inference**: Run flow vectors through a fast anomaly filter (Isolation Forest) before committing CPU cycles to multi-class prediction (XGBoost).
-5. **Decoupled Backend Execution**: Execute ML inference in a dedicated background worker to ensure web dashboard interactions remain responsive.
-6. **Active WebSocket Session Management**: Manage concurrent client socket connections with heartbeat ping/pong signals to prune dead links.
+### 2.1 Prerequisites
+- **Python 3.10+** (with `pip` and virtual environment support)
+- **Node.js 18+** and `npm`
+- **libpcap** (required for live network capture via Scapy or NFStream)
+  - On macOS: Installed automatically via Xcode command-line tools or `brew install libpcap`
+  - On Linux: `sudo apt-get install libpcap-dev`
 
-### 2.2 Non-Functional Requirements
-1. **Sub-Millisecond Inference Latency**: Keep prediction execution time under 1 ms per flow feature vector.
-2. **Reliable Metrics (F1 > 0.95)**: Maintain high Precision/Recall balances on target attack categories.
-3. **DOM Stability Under Load**: Automatically coalesce real-time UI logs if the throughput exceeds 100 alerts/second.
-4. **Zero-Trust Security**: Ensure no Docker containers run with root access or arbitrary privileges on host systems.
+### 2.2 Repository Setup
+```bash
+# Clone the repository
+git clone https://github.com/vibhupreetham/REAL-TIME-NET-IDS.git
+cd REAL-TIME-NET-IDS
+
+# Setup virtual environment for backend
+python3 -m venv backend/.venv
+source backend/.venv/bin/activate
+
+# Install backend dependencies
+pip install -r backend/requirements.txt
+```
+
+For the frontend:
+```bash
+# Install frontend dependencies
+cd frontend
+npm install
+cd ..
+```
 
 ---
 
-## 3. Technology Stack Summary
+## 3. In-Depth Usage & CLI Reference
 
-| Project Stage | Technology Selected | Operational Purpose |
-| :--- | :--- | :--- |
-| **Flow Extraction** | `NFStream` (C-based) | GIL bypass; aggregates raw network packets into flow statistics at the kernel level. |
-| **Anomaly Filter** | `Isolation Forest` | Unsupervised random binary tree partitioning for rapid outlier extraction. |
-| **Threat Classifier**| `XGBoost` & `Random Forest` | Supervised multi-class ensemble trees to categorize threat classes. |
-| **API Backend** | `FastAPI` & `Pydantic` | Async event-driven ASGI server validating JSON schemas. |
-| **Live Telemetry** | `WebSockets` & `asyncio` | High-frequency, bidirectional JSON streaming with minimal header overhead. |
-| **Process Manager** | `Gunicorn` + `Uvicorn` | Process manager with worker recovery and zero-timeout persistence. |
-| **Proxy / TLS** | `Nginx` | Outer boundary protection, SSL termination, and WebSocket connection upgrade routing. |
-| **Containerization**| `Docker & Compose` | Host networking configuration with stripped permissions (`NET_RAW`, `NET_ADMIN`). |
+### 3.1 Training the ML Pipeline (`train_pipeline.py`)
+This script trains the two-stage hybrid model (Isolation Forest + XGBoost/RandomForest) using the benchmark **CIC-IDS2017** dataset. It implements a strict 80/20 train/test split to prevent data leakage and outputs the trained models into `backend/app/models/`.
+
+```bash
+# Command structure
+python -m backend.app.train_pipeline --data <path_to_dataset> --samples <max_samples>
+```
+
+**Parameters**:
+- `--data`: (Required) Path to a directory containing the CIC-IDS2017 CSV files or a single CSV file.
+- `--samples`: (Optional) Limit the total number of loaded rows for RAM/CPU efficiency (e.g. `100000`). Pass `0` to train on the complete 2.83M row dataset.
+
+**Example**:
+```bash
+# Train on a subset of 500,000 samples for local development
+python -m backend.app.train_pipeline --data data/ --samples 500000
+```
+
+---
+
+### 3.2 Evaluating the Pipeline (`evaluate_pipeline.py`)
+Evaluates pre-trained models on a test CSV file or directory, generating a classification report (Precision, Recall, F1-Score) and a confusion matrix.
+
+```bash
+# Command structure
+python -m backend.app.evaluate_pipeline --data <path_to_dataset> --samples <max_samples>
+```
+
+**Example**:
+```bash
+python -m backend.app.evaluate_pipeline --data data/ --samples 100000
+```
+
+---
+
+### 3.3 Running Unit Tests
+Unit tests verify the flow capture engine metadata structures, the model files loading, and the prediction flow.
+
+```bash
+# From the project root directory
+PYTHONPATH=. backend/.venv/bin/pytest backend/tests/
+```
+
+---
+
+## 4. Running the Application
+
+### 4.1 Launching the Backend Server
+The FastAPI server manages the background ingestion worker, processes flows, and streams predictions over WebSockets.
+
+```bash
+# From the project root, activate venv
+source backend/.venv/bin/activate
+
+# Start the server (Requires sudo for live packet interface sniffing)
+sudo PYTHONPATH=. backend/.venv/bin/python backend/app/main.py
+```
+
+> [!NOTE]
+> If you start the backend server and no pre-trained model files are found in `backend/app/models/`, the backend will automatically trigger training on the `data/` folder directory on startup.
+
+#### Capture Ingestion Modes:
+The backend automatically decides which capture driver to use based on the environment:
+1. **NFStream** (Linux live mode)
+2. **Scapy** (macOS live fallback)
+3. **Simulation Mode** (defaults if both libraries are missing or `simulation_mode=True` is passed to the engine. Generates realistic benign, DoS, Portscan, and Brute Force flows to test the web client).
+
+---
+
+### 4.2 Launching the Frontend Console
+```bash
+cd frontend
+npm run dev
+# Open http://localhost:5173/ in your browser
+```
+
+---
+
+## 5. Web Console Architecture & UI Features
+
+The React console is structured into modular components located in `frontend/src/`:
+* **`Sidebar.jsx`**: Collapsible left navigation bar hosting the Dashboard, Threat Map, Incident Logs, and Configuration screens.
+* **`ParticleBackground.jsx`**: A lightweight Canvas-based background system that renders slow-drifting, connected node grids to emulate a SOC console.
+* **`StatCard.jsx`**: Displays telemetry cards equipped with count-up animations and live SVG sparklines showing flow frequency.
+* **`ThroughputChart.jsx`**: A real-time Area Chart tracking flow ingest rates vs. anomalies per second.
+* **`ThreatGauge.jsx`**: An SVG radial arc threat gauge. Glows red as threats increase relative to total traffic volume.
+* **`WorldMap.jsx`**: An SVG world map displaying attack source and destination nodes connected by animated dotted attack arcs.
+* **`IncidentLog.jsx`**: A table displaying live threats. Click any row to expand a detailed panel showing the metadata, feature vector values, and a conic anomaly score meter.
+
+---
+
+## 6. Docker Containerization & Deployment
+
+To run the entire application via Docker Compose:
+
+1. **Build and start the stack**:
+   ```bash
+   docker-compose up --build -d
+   ```
+2. **Access the console**:
+   - Web Console: `http://localhost/` (port 80)
+   - API Backend: `http://localhost:8000/`
+
+> [!IMPORTANT]
+> When running the backend in Docker for live interface sniffing, the container requires direct access to the host's network interfaces. The container runs with `network_mode: host` and specifies `cap_add: [NET_RAW, NET_ADMIN]` instead of using highly privileged access.
