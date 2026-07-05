@@ -113,33 +113,63 @@ PYTHONPATH=. backend/.venv/bin/pytest backend/tests/
 
 ## 4. Running the Application
 
-### 4.1 Launching the Backend Server
-The FastAPI server manages the background ingestion worker, processes flows, and streams predictions over WebSockets.
+### 4.1 One-Command Local Deployment (macOS — Real Wi-Fi Traffic)
+
+The fastest way to deploy NetGuard with **real traffic capture** on your Mac:
 
 ```bash
-# From the project root, activate venv
-source backend/.venv/bin/activate
+sudo ./deploy_local.sh
+```
 
-# Start the server (Requires sudo for live packet interface sniffing)
-sudo PYTHONPATH=. backend/.venv/bin/python backend/app/main.py
+This script automatically:
+1. Builds the React frontend into static files
+2. Sets up the Python virtual environment
+3. Detects your active Wi-Fi interface (`en0`)
+4. Launches the full stack on **`http://localhost:8000`**
+
+> [!NOTE]
+> `sudo` is required because macOS needs root privileges to open Berkeley Packet Filter (BPF) devices for raw packet capture.
+
+---
+
+### 4.2 Manual Local Deployment (Two-Terminal Setup)
+
+If you prefer running the frontend and backend separately (useful during development):
+
+**Terminal 1 — Backend (with live packet capture):**
+```bash
+# From the project root
+sudo PYTHONPATH=. backend/.venv/bin/python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+```
+
+**Terminal 2 — Frontend (Vite dev server with hot-reload):**
+```bash
+cd frontend
+npm run dev
+# Open http://localhost:5174/ in your browser
 ```
 
 > [!NOTE]
 > If you start the backend server and no pre-trained model files are found in `backend/app/models/`, the backend will automatically trigger training on the `data/` folder directory on startup.
 
-#### Capture Ingestion Modes:
+#### Capture Ingestion Modes
 The backend automatically decides which capture driver to use based on the environment:
 1. **NFStream** (Linux live mode)
-2. **Scapy** (macOS live fallback)
-3. **Simulation Mode** (defaults if both libraries are missing or `simulation_mode=True` is passed to the engine. Generates realistic benign, DoS, Portscan, and Brute Force flows to test the web client).
+2. **Scapy** (macOS live fallback — captures real Wi-Fi traffic)
+3. **Simulation Mode** (defaults if both libraries are missing or `simulation_mode=True` is passed to the engine)
+
+#### Environment Variables
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `NETGUARD_INTERFACE` | `en0` (macOS) / `eth0` (Linux) | Network interface for live packet capture |
 
 ---
 
-### 4.2 Launching the Frontend Console
+### 4.3 Launching the Frontend Console (Development)
 ```bash
 cd frontend
 npm run dev
-# Open http://localhost:5173/ in your browser
+# Open http://localhost:5174/ in your browser
 ```
 
 ---
@@ -159,15 +189,41 @@ The React console is structured into modular components located in `frontend/src
 
 ## 6. Docker Containerization & Deployment
 
-To run the entire application via Docker Compose:
+### 6.1 Standard Docker (Simulation / Docker-Internal Traffic)
 
-1. **Build and start the stack**:
-   ```bash
-   docker-compose up --build -d
-   ```
-2. **Access the console**:
-   - Web Console: `http://localhost/` (port 80)
-   - API Backend: `http://localhost:8000/`
+For demos, presentations, or environments where you don't need real Wi-Fi capture:
+
+```bash
+docker-compose up --build -d
+```
+- Web Console: `http://localhost/` (port 80)
+- API Backend: `http://localhost:8000/`
+
+> [!NOTE]
+> On macOS/Windows, Docker runs inside a Linux VM. The backend will capture Docker's internal network traffic, not your machine's Wi-Fi. Use the local deployment script (`deploy_local.sh`) for real Wi-Fi capture on macOS.
+
+---
+
+### 6.2 Linux Docker (Real Network Traffic — Production)
+
+On a **Linux server** (Ubuntu, Debian, CentOS, etc.), Docker can use `network_mode: "host"` to directly access physical network interfaces. This is the recommended production deployment:
+
+```bash
+# Deploy with host networking for real traffic capture
+docker-compose -f docker-compose.linux.yml up --build -d
+```
+
+- Web Console: `http://<server-ip>/` (port 80)
+- API Backend: `http://<server-ip>:8000/`
+
+Before deploying, set the correct interface in `docker-compose.linux.yml`:
+```yaml
+environment:
+  - NETGUARD_INTERFACE=eth0    # Change to your server's interface (eth0, ens33, wlan0, etc.)
+```
+
+Run `ip link show` on your Linux host to find the correct interface name.
 
 > [!IMPORTANT]
-> When running the backend in Docker for live interface sniffing, the container requires direct access to the host's network interfaces. The container runs with `network_mode: host` and specifies `cap_add: [NET_RAW, NET_ADMIN]` instead of using highly privileged access.
+> The Linux Docker deployment uses `network_mode: "host"` and `cap_add: [NET_RAW, NET_ADMIN]` to give the container direct access to the host's physical network interfaces. This **only works on native Linux** — not on macOS or Windows Docker Desktop.
+

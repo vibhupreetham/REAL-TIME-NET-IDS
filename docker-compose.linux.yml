@@ -1,0 +1,35 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    # Host networking gives the container direct access to the host's
+    # physical network interfaces (eth0, wlan0, etc.) for real packet capture.
+    # This ONLY works on Linux — not on macOS/Windows Docker Desktop.
+    network_mode: "host"
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    volumes:
+      - ./backend/app/models:/app/backend/app/models
+      - ./data:/app/data
+    environment:
+      - PYTHONPATH=/app
+      # Set the network interface to capture on (e.g., eth0, wlan0, ens33)
+      # Run `ip link show` on your Linux host to find the correct interface.
+      - NETGUARD_INTERFACE=eth0
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        NGINX_CONF: frontend/nginx.linux.conf
+    ports:
+      - "80:80"
+    # Since backend is on host network, NGINX must reach it via host IP.
+    # The frontend Dockerfile uses nginx.linux.conf which points to 127.0.0.1.
+    depends_on:
+      - backend
+    restart: unless-stopped

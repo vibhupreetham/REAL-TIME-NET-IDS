@@ -11,3 +11,4 @@ pytest==8.2.2
 # nfstream requires C compiler and is system dependent.
 # In macOS environments, we will dynamically check if it is importable, otherwise we fallback to simulation mode.
 # nfstream>=6.5.3
+scapy==2.5.0

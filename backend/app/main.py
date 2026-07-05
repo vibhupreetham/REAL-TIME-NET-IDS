@@ -4,9 +4,12 @@ import asyncio
 import logging
 import threading
 import time
+from pathlib import Path
 from collections import deque
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 import uvicorn
 
 from backend.app.capture import FlowCaptureEngine
@@ -32,7 +35,11 @@ app.add_middleware(
 )
 
 # Global instances
-capture_engine = FlowCaptureEngine(simulation_mode=False)
+# Read the capture interface from env var, with smart OS-based defaults
+import platform
+_default_iface = "en0" if platform.system() == "Darwin" else "eth0"
+_capture_iface = os.environ.get("NETGUARD_INTERFACE", _default_iface)
+capture_engine = FlowCaptureEngine(interface=_capture_iface, simulation_mode=False)
 ml_pipeline = HybridMLPipeline()
 
 # In-memory alert history ring-buffer (stores last 100 alerts)
@@ -237,6 +244,35 @@ async def websocket_endpoint(websocket: WebSocket):
     except Exception as e:
         logger.error(f"WebSocket session error: {e}")
         manager.disconnect(websocket)
+
+# ---------------------------------------------------------------------------
+# Static File Serving (Production Mode)
+# ---------------------------------------------------------------------------
+# When the React frontend is built (`npm run build`), its output lands in
+# `frontend/dist/`. If that directory exists, we mount it so FastAPI serves
+# the dashboard directly — no separate web server needed.
+# ---------------------------------------------------------------------------
+
+# Resolve the project root (two levels up from this file)
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+_STATIC_DIR = _PROJECT_ROOT / "frontend" / "dist"
+
+if _STATIC_DIR.is_dir():
+    # Serve static assets (JS, CSS, images) under /assets
+    app.mount("/assets", StaticFiles(directory=str(_STATIC_DIR / "assets")), name="static-assets")
+
+    # Catch-all: serve index.html for any non-API, non-WS route (SPA routing)
+    @app.get("/{full_path:path}")
+    async def serve_spa(full_path: str):
+        """Serves the React SPA for any route not matched by API endpoints."""
+        file_path = _STATIC_DIR / full_path
+        if file_path.is_file():
+            return FileResponse(str(file_path))
+        return FileResponse(str(_STATIC_DIR / "index.html"))
+
+    logger.info(f"Serving frontend static files from {_STATIC_DIR}")
+else:
+    logger.info("No frontend build found. Run 'cd frontend && npm run build' to enable static serving.")
 
 if __name__ == "__main__":
     uvicorn.run("backend.app.main:app", host="0.0.0.0", port=8000, reload=False)

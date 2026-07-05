@@ -8,8 +8,9 @@ const getDefaults = () => {
     };
   }
   const { protocol, hostname, port } = window.location;
-  // If running on Vite dev server (port 5173), fallback to port 8000 for backend
-  const backendPort = port === '5173' ? '8000' : port;
+  // If running on Vite dev server (any port like 5173, 5174, etc.), fallback to port 8000 for backend
+  const isDevServer = port && parseInt(port) >= 5173 && parseInt(port) <= 5180;
+  const backendPort = isDevServer ? '8000' : port;
   const portStr = backendPort ? `:${backendPort}` : '';
   
   return {
